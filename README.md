@@ -42,6 +42,8 @@ voice-minutes render ~/minutes/meeting1 \
 ```
 
 결과: `transcript.html`, `transcript.md`, `transcript.json`, `audio.m4a` (작업 폴더 안).
+**화자 이름 바꾸기**: `transcript.html`에서 이름을 누르면 새 이름을 입력하고 **이 줄만** 또는 **같은 화자 모두**를 고를 수 있습니다(Enter = 이 줄만, Shift+Enter = 같은 화자 모두). 수정은 그 브라우저에 보관되고, **수정 내용 저장**으로 받은 `edits.json`을 작업 폴더에 두면 다음 `render`부터 HTML·Markdown·JSON에 반영됩니다(`--edits`로 다른 경로 지정).
+
 `transcript.html`의 줄을 누르면 그 시각부터 재생되고, 재생 중인 줄이 강조됩니다. HTML과 `audio.m4a`를 같은 폴더에 두세요(다른 위치면 `--audio-src`).
 
 ## 한계

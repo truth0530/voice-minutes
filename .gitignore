@@ -12,3 +12,4 @@ minutes/
 .venv/
 __pycache__/
 *.egg-info/
+edits*.json

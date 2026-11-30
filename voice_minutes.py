@@ -144,6 +144,101 @@ def write_report(wd, k):
     (wd / "report.md").write_text("\n".join(L), encoding="utf-8")
 
 
+PALETTE = ["#2b6cb0", "#c05621", "#b83280", "#2f855a", "#6b46c1", "#b7791f", "#2c7a7b", "#9b2c2c"]
+
+PAGE_CSS = """
+:root{--bg:#fff;--fg:#222;--mut:#888;--line:#eee;--pop:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1b1b;--fg:#ddd;--mut:#999;--line:#333;--pop:#262626}}
+body{background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,sans-serif;max-width:900px;margin:2em auto;padding:0 16px}
+.sub{color:var(--mut);font-size:.92em}
+td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.t{color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.n{font-weight:600;white-space:nowrap;cursor:context-menu}
+.n:hover{text-decoration:underline dotted}
+.n.c{opacity:.4} .a{color:var(--mut);font-size:.9em}
+tr[data-s]{cursor:pointer} tr[data-s]:hover{background:var(--line)} tr.now{background:rgba(255,200,0,.18)}
+tr.edited .n::after{content:" *";color:var(--mut)}
+.bar{position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+audio{height:32px;width:min(360px,100%)} #edinfo{color:var(--mut);font-size:.85em}
+button{font:inherit;font-size:.85em;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--pop);color:var(--fg);cursor:pointer}
+#pop{position:absolute;z-index:5;background:var(--pop);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 4px 16px rgba(0,0,0,.15);width:260px}
+#pop input{width:100%;box-sizing:border-box;font:inherit;padding:4px 6px;margin-bottom:8px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+#pop div{display:flex;gap:6px;flex-wrap:wrap} #pop .sub{margin:6px 0 0}
+"""
+
+PAGE_JS = """
+const P = %s;
+const p = document.getElementById('player'), rows = [...document.querySelectorAll('tr[data-s]')];
+const base = rows.map(r => r.dataset.name);
+const KEY = 'voice-minutes:' + document.title + ':' + rows.length;
+let ed = {rename: {}, rows: {}};
+try { ed = JSON.parse(localStorage.getItem(KEY)) || ed; } catch (e) {}
+const colors = {};
+base.forEach(n => { if (!(n in colors)) colors[n] = P[Object.keys(colors).length %% P.length]; });
+const color = n => colors[n] || (colors[n] = P[Object.keys(colors).length %% P.length]);
+const nameAt = i => ed.rows[rows[i].dataset.s] || ed.rename[base[i]] || base[i];
+function paint() {
+  rows.forEach((r, i) => {
+    const n = nameAt(i), c = r.children[1];
+    c.textContent = n; c.style.color = color(n);
+    c.classList.toggle('c', i > 0 && nameAt(i - 1) === n);
+    r.classList.toggle('edited', n !== base[i]);
+  });
+  const k = Object.keys(ed.rename).length + Object.keys(ed.rows).length;
+  document.getElementById('edinfo').textContent = k ? `수정 ${k}건(이 브라우저에 보관)` : '';
+  document.getElementById('save').hidden = document.getElementById('reset').hidden = !k;
+  try { localStorage.setItem(KEY, JSON.stringify(ed)); } catch (e) {}
+}
+rows.forEach(r => r.addEventListener('click', () => { p.currentTime = +r.dataset.s; p.play(); }));
+let cur = null;
+p.addEventListener('timeupdate', () => {
+  const t = p.currentTime, r = rows.find(r => t >= +r.dataset.s && t < +r.dataset.e + 1);
+  if (r !== cur) { cur && cur.classList.remove('now'); cur = r; if (r) { r.classList.add('now');
+    if (!p.paused) r.scrollIntoView({block: 'nearest', behavior: 'smooth'}); } }
+});
+const pop = document.getElementById('pop'), inp = document.getElementById('newname');
+let target = -1;
+rows.forEach((r, i) => r.children[1].addEventListener('click', ev => {
+  ev.stopPropagation(); target = i;
+  const now = nameAt(i), names = [...new Set(rows.map((_, j) => nameAt(j)))];
+  document.getElementById('namelist').innerHTML = names.map(n => `<option value="${n.replace(/"/g, '&quot;')}">`).join('');
+  const same = rows.filter((_, j) => nameAt(j) === now).length;
+  document.getElementById('popinfo').textContent = `지금 이름: ${now} · 같은 화자 ${same}줄`;
+  inp.value = ''; inp.placeholder = now;
+  const b = ev.target.getBoundingClientRect();
+  pop.style.left = (b.left + scrollX) + 'px'; pop.style.top = (b.bottom + scrollY + 4) + 'px';
+  pop.hidden = false; inp.focus();
+}));
+const close = () => { pop.hidden = true; target = -1; };
+function apply(all) {
+  const v = inp.value.trim(); if (!v || target < 0) return close();
+  const old = nameAt(target);
+  if (all) {
+    base.forEach(b => { if ((ed.rename[b] || b) === old) ed.rename[b] = v; });
+    for (const k in ed.rows) if (ed.rows[k] === old) ed.rows[k] = v;
+  } else {
+    ed.rows[rows[target].dataset.s] = v;
+  }
+  for (const b in ed.rename) if (ed.rename[b] === b) delete ed.rename[b];
+  rows.forEach((r, j) => { if (ed.rows[r.dataset.s] === (ed.rename[base[j]] || base[j])) delete ed.rows[r.dataset.s]; });
+  close(); paint();
+}
+document.getElementById('one').onclick = () => apply(false);
+document.getElementById('all').onclick = () => apply(true);
+document.getElementById('cancel').onclick = close;
+inp.addEventListener('keydown', e => { if (e.key === 'Enter') apply(e.shiftKey); if (e.key === 'Escape') close(); });
+pop.addEventListener('click', e => e.stopPropagation());
+document.addEventListener('click', () => { if (!pop.hidden) close(); });
+document.getElementById('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(ed, null, 1)], {type: 'application/json'}));
+  a.download = 'edits.json'; a.click();
+};
+document.getElementById('reset').onclick = () => { ed = {rename: {}, rows: {}}; paint(); };
+paint();
+""" % json.dumps(PALETTE)
+
+
 # ---------------------------------------------------------------- render
 FILLER = re.compile(r"^(네|예|응|아|어|음|맞아요|맞아|맞습니다|그렇죠|그렇습니다|감사합니다|좋아요|좋습니다|"
                     r"알겠습니다|적고 있어요|그럼요|오케이)")
@@ -267,8 +362,19 @@ def cmd_render(a):
         else:
             out.append(t)
 
+    # speaker names per turn, then saved edits from the HTML editor (edits.json)
+    for t in out:
+        t["speaker"] = names[t["p"]]
+    edits_path = Path(a.edits) if a.edits else wd / "edits.json"
+    if edits_path.exists():
+        ed = json.load(open(edits_path, encoding="utf-8"))
+        ren, by_row = ed.get("rename", {}), ed.get("rows", {})
+        for t in out:
+            t["speaker"] = by_row.get(f"{t['s']:.2f}", ren.get(t["speaker"], t["speaker"]))
+            t["asides"] = [(ren.get(n, n), x) for n, x in t.get("asides", [])]
+        print(f"applied {edits_path.name}: {len(ren)} renames, {len(by_row)} row edits")
     for i, t in enumerate(out):
-        t["cont"] = i > 0 and out[i - 1]["p"] == t["p"]
+        t["cont"] = i > 0 and out[i - 1]["speaker"] == t["speaker"]
 
     def aside(t):
         if not t.get("asides"):
@@ -278,49 +384,31 @@ def cmd_render(a):
 
     stat = Counter()
     for t in out:
-        stat[names[t["p"]]] += t["e"] - t["s"]
+        stat[t["speaker"]] += t["e"] - t["s"]
     summary = " · ".join(f"{k} {v / 60:.0f}분" for k, v in stat.most_common())
     title = a.title or "회의 전사문"
-    json.dump([{**t, "speaker": names[t["p"]]} for t in out],
-              open(wd / "transcript.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    json.dump(out, open(wd / "transcript.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     md = [f"# {title}", "", f"발화량: {summary}", ""]
-    md += [f"**{mmss(t['s'])} {names[t['p']]}** {t['t']}{aside(t)}\n" for t in out]
+    md += [f"**{mmss(t['s'])} {t['speaker']}** {t['t']}{aside(t)}\n" for t in out]
     (wd / "transcript.md").write_text("\n".join(md), encoding="utf-8")
 
-    palette = ["#2b6cb0", "#c05621", "#b83280", "#2f855a", "#6b46c1", "#b7791f", "#2c7a7b", "#9b2c2c"]
-    col = {n: palette[i % len(palette)] for i, n in enumerate(dict.fromkeys(names.values()))}
     rows = "".join(
-        f"<tr data-s='{t['s']:.2f}' data-e='{t['e']:.2f}'><td class=t>{mmss(t['s'])}</td><td class='n{' c' * t['cont']}' style='color:{col[names[t['p']]]}'>{html.escape(names[t['p']])}</td>"
+        f"<tr data-s='{t['s']:.2f}' data-e='{t['e']:.2f}' data-name='{html.escape(t['speaker'], quote=True)}'>"
+        f"<td class=t>{mmss(t['s'])}</td><td class=n title='눌러서 이름 바꾸기'>{html.escape(t['speaker'])}</td>"
         f"<td>{html.escape(t['t'])}<span class=a>{html.escape(aside(t))}</span></td></tr>" for t in out)
-    page = f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-:root{{--bg:#fff;--fg:#222;--mut:#888;--line:#eee}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#1b1b1b;--fg:#ddd;--mut:#999;--line:#333}}}}
-body{{background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,sans-serif;max-width:900px;margin:2em auto;padding:0 16px}}
-td{{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}}
-.t{{color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}}
-.n{{font-weight:600;white-space:nowrap}} .a{{color:var(--mut);font-size:.9em}}
-tr[data-s]{{cursor:pointer}} tr[data-s]:hover{{background:var(--line)}}
-tr.now{{background:rgba(255,200,0,.18)}}
-.n.c{{opacity:.4}}
-.bar{{position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:1}}
-audio{{height:32px;width:min(360px,100%);display:block}}
-</style>
+    page = (f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>{html.escape(title)}</title><style>{PAGE_CSS}</style>
 <h1>{html.escape(title)}</h1>
-<p style="color:var(--mut)">자동 전사 + 로컬 화자 분리(추정) · 발화량: {html.escape(summary)} · 줄을 누르면 그 부분부터 재생</p>
-<div class=bar><audio id=player controls preload=metadata src="{html.escape(a.audio_src)}"></audio></div>
+<p class=sub>자동 전사 + 로컬 화자 분리(추정) · 발화량: {html.escape(summary)}<br>
+줄을 누르면 그 부분부터 재생 · 이름을 누르면 화자 바꾸기(이 줄만 / 같은 화자 모두)</p>
+<div class=bar><audio id=player controls preload=metadata src="{html.escape(a.audio_src)}"></audio>
+<span id=edinfo></span><button id=save hidden>수정 내용 저장(edits.json)</button>
+<button id=reset hidden>되돌리기</button></div>
 <table>{rows}</table>
-<script>
-const p = document.getElementById('player'), rows = [...document.querySelectorAll('tr[data-s]')];
-rows.forEach(r => r.addEventListener('click', () => {{ p.currentTime = +r.dataset.s; p.play(); }}));
-let cur = null;
-p.addEventListener('timeupdate', () => {{
-  const t = p.currentTime, r = rows.find(r => t >= +r.dataset.s && t < +r.dataset.e + 1);
-  if (r !== cur) {{ cur && cur.classList.remove('now'); cur = r; if (r) {{ r.classList.add('now');
-    if (!p.paused) r.scrollIntoView({{block: 'nearest', behavior: 'smooth'}}); }} }}
-}});
-</script></html>"""
+<div id=pop hidden><input id=newname list=namelist placeholder="이름"><datalist id=namelist></datalist>
+<div><button id=one>이 줄만</button><button id=all>같은 화자 모두</button><button id=cancel>취소</button></div>
+<p class=sub id=popinfo></p></div>
+<script>{PAGE_JS}</script></html>""")
     (wd / "transcript.html").write_text(page, encoding="utf-8")
     print(f"{len(out)} turns; {summary}\n{wd / 'transcript.html'}")
     if a.open:
@@ -351,6 +439,7 @@ def main():
                    help="audio path/URL the HTML player loads (default: audio.m4a next to the HTML)")
     g.add_argument("--max-sec", type=float, default=30, help="split one speaker's turn after this many seconds")
     g.add_argument("--max-chars", type=int, default=220, help="split one speaker's turn after this many characters")
+    g.add_argument("--edits", help="edits.json saved from the HTML (default <workdir>/edits.json)")
     g.add_argument("--title");g.add_argument("--open", action="store_true", help="open HTML in browser")
     a = ap.parse_args()
     {"find": cmd_find, "run": cmd_run, "render": cmd_render}[a.cmd](a)
