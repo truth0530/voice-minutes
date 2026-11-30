@@ -149,6 +149,9 @@ FILLER = re.compile(r"^(네|예|응|아|어|음|맞아요|맞아|맞습니다|�
                     r"알겠습니다|적고 있어요|그럼요|오케이)")
 
 
+SENT_END = re.compile(r"([.?!]|[요다죠까네지])$")
+
+
 def load_fixes(path):
     fixes = []
     if not path:
@@ -193,6 +196,9 @@ def cmd_render(a):
     drops = [tuple(parse_time(x) for x in r.split("-")) for r in a.drop]
     fixes = load_fixes(a.fixes)
 
+    def too_long(t):  # split monologues into readable chunks at sentence boundaries
+        return t["e"] - t["s"] >= a.max_sec or len(t["t"]) >= a.max_chars
+
     # sentence-level vote; split a segment only when another speaker holds >= 1.5 s
     turns = []
     for seg in json.load(open(wd / "words.json", encoding="utf-8"))["segments"]:
@@ -219,9 +225,23 @@ def cmd_render(a):
                     pieces[-1][1].extend(xs)
                 else:
                     pieces.append((p, xs))
+        chunks = []  # cut long pieces at sentence ends (hard cut at 1.5x the limit)
         for p, xs in pieces:
+            cur = []
+            for x in xs:
+                cur.append(x)
+                txt = "".join(w[2] for w in cur)
+                dur = cur[-1][1] - cur[0][0]
+                over = dur >= a.max_sec or len(txt) >= a.max_chars
+                hard = dur >= a.max_sec * 1.5 or len(txt) >= a.max_chars * 1.5
+                if (over and SENT_END.search(x[2].strip())) or hard:
+                    chunks.append((p, cur)); cur = []
+            if cur:
+                chunks.append((p, cur))
+        for p, xs in chunks:
             txt = "".join(x[2] for x in xs)
-            if turns and turns[-1]["p"] == p and xs[0][0] - turns[-1]["e"] < 3:
+            if (turns and turns[-1]["p"] == p and xs[0][0] - turns[-1]["e"] < 3
+                    and not too_long({"s": turns[-1]["s"], "e": xs[-1][1], "t": turns[-1]["t"] + txt})):
                 turns[-1]["t"] += txt; turns[-1]["e"] = xs[-1][1]
             else:
                 turns.append({"p": p, "s": xs[0][0], "e": xs[-1][1], "t": txt})
@@ -241,10 +261,14 @@ def cmd_render(a):
     for t in turns:
         if out and is_filler(t):
             out[-1].setdefault("asides", []).append((names[t["p"]], t["t"].rstrip(".")))
-        elif out and out[-1]["p"] == t["p"] and not out[-1].get("asides"):
+        elif out and out[-1]["p"] == t["p"] and not out[-1].get("asides") \
+                and not too_long({"s": out[-1]["s"], "e": t["e"], "t": out[-1]["t"] + t["t"]}):
             out[-1]["t"] += " " + t["t"]; out[-1]["e"] = t["e"]
         else:
             out.append(t)
+
+    for i, t in enumerate(out):
+        t["cont"] = i > 0 and out[i - 1]["p"] == t["p"]
 
     def aside(t):
         if not t.get("asides"):
@@ -266,7 +290,7 @@ def cmd_render(a):
     palette = ["#2b6cb0", "#c05621", "#b83280", "#2f855a", "#6b46c1", "#b7791f", "#2c7a7b", "#9b2c2c"]
     col = {n: palette[i % len(palette)] for i, n in enumerate(dict.fromkeys(names.values()))}
     rows = "".join(
-        f"<tr data-s='{t['s']:.2f}' data-e='{t['e']:.2f}'><td class=t>{mmss(t['s'])}</td><td class=n style='color:{col[names[t['p']]]}'>{html.escape(names[t['p']])}</td>"
+        f"<tr data-s='{t['s']:.2f}' data-e='{t['e']:.2f}'><td class=t>{mmss(t['s'])}</td><td class='n{' c' * t['cont']}' style='color:{col[names[t['p']]]}'>{html.escape(names[t['p']])}</td>"
         f"<td>{html.escape(t['t'])}<span class=a>{html.escape(aside(t))}</span></td></tr>" for t in out)
     page = f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title>
@@ -279,7 +303,9 @@ td{{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}}
 .n{{font-weight:600;white-space:nowrap}} .a{{color:var(--mut);font-size:.9em}}
 tr[data-s]{{cursor:pointer}} tr[data-s]:hover{{background:var(--line)}}
 tr.now{{background:rgba(255,200,0,.18)}}
-.bar{{position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:1}} audio{{width:100%}}
+.n.c{{opacity:.4}}
+.bar{{position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:1}}
+audio{{height:32px;width:min(360px,100%);display:block}}
 </style>
 <h1>{html.escape(title)}</h1>
 <p style="color:var(--mut)">자동 전사 + 로컬 화자 분리(추정) · 발화량: {html.escape(summary)} · 줄을 누르면 그 부분부터 재생</p>
@@ -323,6 +349,8 @@ def main():
     g.add_argument("--no-thousands", action="store_true", help="do not add 1,000 separators")
     g.add_argument("--audio-src", default="audio.m4a",
                    help="audio path/URL the HTML player loads (default: audio.m4a next to the HTML)")
+    g.add_argument("--max-sec", type=float, default=30, help="split one speaker's turn after this many seconds")
+    g.add_argument("--max-chars", type=int, default=220, help="split one speaker's turn after this many characters")
     g.add_argument("--title");g.add_argument("--open", action="store_true", help="open HTML in browser")
     a = ap.parse_args()
     {"find": cmd_find, "run": cmd_run, "render": cmd_render}[a.cmd](a)
