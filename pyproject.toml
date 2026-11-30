@@ -1,0 +1,27 @@
+[project]
+name = "voice-minutes"
+version = "0.1.0"
+description = "Local Korean meeting transcription with speaker separation for Apple Silicon (mlx-whisper + ECAPA)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "mlx-whisper",
+  "speechbrain>=1.0",
+  "torch",
+  "torchaudio",
+  "scikit-learn",
+  "soundfile",
+  "numpy",
+  "huggingface_hub<0.26",
+]
+
+[project.scripts]
+voice-minutes = "voice_minutes:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["voice_minutes"]

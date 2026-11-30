@@ -1,0 +1,14 @@
+# never commit recordings or transcripts
+*.m4a
+*.wav
+*.mp3
+*.npz
+words.json
+names.json
+report.md
+transcript.*
+work/
+minutes/
+.venv/
+__pycache__/
+*.egg-info/
