@@ -164,6 +164,13 @@ button{font:inherit;font-size:.85em;padding:2px 10px;border:1px solid var(--line
 #pop{position:absolute;z-index:5;background:var(--pop);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 4px 16px rgba(0,0,0,.15);width:260px}
 #pop input{width:100%;box-sizing:border-box;font:inherit;padding:4px 6px;margin-bottom:8px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
 #pop div{display:flex;gap:6px;flex-wrap:wrap} #pop .sub{margin:6px 0 0}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 12px}
+.tabs button{border:none;border-bottom:2px solid transparent;border-radius:0;background:none;font-size:1em;padding:6px 14px;color:var(--mut)}
+.tabs button.on{color:var(--fg);border-bottom-color:var(--fg);font-weight:600}
+section.md h2{font-size:1.15em;margin:1.4em 0 .4em} section.md ul,section.md ol{padding-left:1.3em}
+section.md li{margin:.15em 0} table.md{border-collapse:collapse;margin:.5em 0} table.md th{text-align:left;border-bottom:2px solid var(--line);padding:4px 8px}
+a.ts{color:var(--mut);font-size:.85em;font-variant-numeric:tabular-nums;text-decoration:none;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+a.ts:hover{color:var(--fg)}
 """
 
 PAGE_JS = """
@@ -235,8 +242,81 @@ document.getElementById('save').onclick = () => {
   a.download = 'edits.json'; a.click();
 };
 document.getElementById('reset').onclick = () => { ed = {rename: {}, rows: {}}; paint(); };
+const tabs = [...document.querySelectorAll('.tabs button')];
+const show = k => { tabs.forEach(b => b.classList.toggle('on', b.dataset.tab === k));
+  document.querySelectorAll('section[id^=tab-]').forEach(s => s.hidden = s.id !== 'tab-' + k);
+  try { localStorage.setItem(KEY + ':tab', k); } catch (e) {} };
+tabs.forEach(b => b.onclick = () => show(b.dataset.tab));
+try { const k = localStorage.getItem(KEY + ':tab'); if (k && tabs.length) show(k); } catch (e) {}
+document.querySelectorAll('a.ts').forEach(x => x.addEventListener('click', ev => {
+  ev.preventDefault(); const t = +x.dataset.t;
+  if (tabs.length) show('transcript');
+  p.currentTime = t; p.play();
+  const r = rows.find(r => t >= +r.dataset.s - 1 && t < +r.dataset.e + 1) || rows.find(r => +r.dataset.s >= t);
+  if (r) r.scrollIntoView({block: 'center'});
+}));
 paint();
 """ % json.dumps(PALETTE)
+
+
+# ---------------------------------------------------------------- minutes (markdown -> html, no deps)
+TS = re.compile(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]")
+
+
+def _inline(t):
+    t = html.escape(t, quote=False)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
+    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+    return TS.sub(lambda m: f"<a class=ts href='#' data-t='{parse_time(m.group(1)):.0f}'>{m.group(1)}</a>", t)
+
+
+def md_to_html(md):
+    out, stack, para, table = [], [], [], []
+
+    def close_para():
+        if para:
+            out.append("<p>" + _inline(" ".join(para)) + "</p>"); para.clear()
+
+    def close_lists(depth=0):
+        while len(stack) > depth:
+            out.append(f"</li></{stack.pop()}>")
+
+    def close_table():
+        if table:
+            head, *body = [r for r in table if not re.fullmatch(r"\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?", r)]
+            cells = lambda r: [c.strip() for c in r.strip().strip("|").split("|")]
+            out.append("<table class=md><tr>" + "".join(f"<th>{_inline(c)}</th>" for c in cells(head)) + "</tr>"
+                       + "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in cells(r)) + "</tr>" for r in body)
+                       + "</table>")
+            table.clear()
+
+    for line in md.splitlines():
+        m = re.match(r"^(\s*)([-*]|\d+\.)\s+(.*)", line)
+        if line.strip().startswith("|"):
+            close_para(); close_lists(); table.append(line.strip()); continue
+        close_table()
+        if not line.strip():
+            close_para(); continue
+        h = re.match(r"^(#{1,4})\s+(.*)", line)
+        if h:
+            close_para(); close_lists()
+            n = len(h.group(1)); out.append(f"<h{n}>{_inline(h.group(2))}</h{n}>"); continue
+        if m:
+            close_para()
+            depth = len(m.group(1).replace("\t", "  ")) // 2 + 1
+            tag = "ol" if m.group(2)[0].isdigit() else "ul"
+            if depth > len(stack):
+                while depth > len(stack):
+                    out.append(f"<{tag}><li>"); stack.append(tag)
+            else:
+                close_lists(depth)
+                out.append("</li><li>")
+            out.append(_inline(m.group(3))); continue
+        if line.startswith(">"):
+            close_para(); close_lists(); out.append(f"<blockquote>{_inline(line.lstrip('> '))}</blockquote>"); continue
+        close_lists(); para.append(line.strip())
+    close_para(); close_lists(); close_table()
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------- render
@@ -396,6 +476,13 @@ def cmd_render(a):
         f"<tr data-s='{t['s']:.2f}' data-e='{t['e']:.2f}' data-name='{html.escape(t['speaker'], quote=True)}'>"
         f"<td class=t>{mmss(t['s'])}</td><td class=n title='눌러서 이름 바꾸기'>{html.escape(t['speaker'])}</td>"
         f"<td>{html.escape(t['t'])}<span class=a>{html.escape(aside(t))}</span></td></tr>" for t in out)
+    tabs_open = tabs_close = ""
+    if a.minutes:
+        mhtml = md_to_html(Path(a.minutes).read_text(encoding="utf-8"))
+        tabs_open = ("<nav class=tabs><button data-tab=minutes class=on>회의록</button>"
+                     "<button data-tab=transcript>전사문</button></nav>"
+                     f"<section id=tab-minutes class=md>{mhtml}</section><section id=tab-transcript hidden>")
+        tabs_close = "</section>"
     page = (f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title><style>{PAGE_CSS}</style>
 <h1>{html.escape(title)}</h1>
@@ -404,7 +491,7 @@ def cmd_render(a):
 <div class=bar><audio id=player controls preload=metadata src="{html.escape(a.audio_src)}"></audio>
 <span id=edinfo></span><button id=save hidden>수정 내용 저장(edits.json)</button>
 <button id=reset hidden>되돌리기</button></div>
-<table>{rows}</table>
+{tabs_open}<table>{rows}</table>{tabs_close}
 <div id=pop hidden><input id=newname list=namelist placeholder="이름"><datalist id=namelist></datalist>
 <div><button id=one>이 줄만</button><button id=all>같은 화자 모두</button><button id=cancel>취소</button></div>
 <p class=sub id=popinfo></p></div>
@@ -439,6 +526,7 @@ def main():
                    help="audio path/URL the HTML player loads (default: audio.m4a next to the HTML)")
     g.add_argument("--max-sec", type=float, default=30, help="split one speaker's turn after this many seconds")
     g.add_argument("--max-chars", type=int, default=220, help="split one speaker's turn after this many characters")
+    g.add_argument("--minutes", help="minutes markdown shown as a first tab; [mm:ss] become play links")
     g.add_argument("--edits", help="edits.json saved from the HTML (default <workdir>/edits.json)")
     g.add_argument("--title");g.add_argument("--open", action="store_true", help="open HTML in browser")
     a = ap.parse_args()

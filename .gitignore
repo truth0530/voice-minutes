@@ -13,3 +13,4 @@ minutes/
 __pycache__/
 *.egg-info/
 edits*.json
+minutes*.md

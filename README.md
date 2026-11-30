@@ -38,10 +38,12 @@ echo '{"0": "발표자", "1": "조언자", "2": "참석자A", "3": "참석자B"}
 # 4) 정리본 만들기
 voice-minutes render ~/minutes/meeting1 \
   --fixes my-fixes.tsv \
-  --drop 10:00-10:45 --title "회의 전사문" --open
+  --drop 10:00-10:45 --minutes ~/minutes/meeting1/minutes.md --title "회의" --open
 ```
 
 결과: `transcript.html`, `transcript.md`, `transcript.json`, `audio.m4a` (작업 폴더 안).
+**회의록 탭**: `--minutes 회의록.md`를 주면 첫 탭에 회의록, 둘째 탭에 전사문이 들어갑니다. 회의록의 `[mm:ss]`는 누르면 전사문 탭으로 넘어가 그 시각부터 재생됩니다(Markdown은 제목·목록·표·굵게 정도만 지원).
+
 **화자 이름 바꾸기**: `transcript.html`에서 이름을 누르면 새 이름을 입력하고 **이 줄만** 또는 **같은 화자 모두**를 고를 수 있습니다(Enter = 이 줄만, Shift+Enter = 같은 화자 모두). 수정은 그 브라우저에 보관되고, **수정 내용 저장**으로 받은 `edits.json`을 작업 폴더에 두면 다음 `render`부터 HTML·Markdown·JSON에 반영됩니다(`--edits`로 다른 경로 지정).
 
 `transcript.html`의 줄을 누르면 그 시각부터 재생되고, 재생 중인 줄이 강조됩니다. HTML과 `audio.m4a`를 같은 폴더에 두세요(다른 위치면 `--audio-src`).
